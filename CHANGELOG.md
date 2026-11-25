@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `NextcloudApp.audit_log()` and `AsyncNextcloudApp.audit_log()` write an entry to the admin audit log of Nextcloud. Requires AppAPI 36.
+- `AppAPIAuthMiddleware` writes requests that fail the AppAPI authentication to the admin audit log as `<app_id>.app_api_auth.failed`, with the reason, the claimed user, the remote address and the path.
+
+### Changed
+
+- A failed AppAPI authentication raises `AppAPIAuthError`, a `ValueError`, and its message no longer contains the expected or the received app secret.
+
 ## [0.31.0 - 2026-11-13]
 
 ### Added
