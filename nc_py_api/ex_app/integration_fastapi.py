@@ -412,7 +412,7 @@ class AppAPIAuthMiddleware:
     """Pure ASGI AppAPIAuth Middleware.
 
     Requests that fail the authentication are written to the admin audit log of Nextcloud
-    as ``<app_id>.app_api_auth.failed``, with AppAPI 36 or newer.
+    as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer.
     """
 
     _disable_for: list[str]

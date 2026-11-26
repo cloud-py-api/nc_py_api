@@ -368,7 +368,7 @@ class NextcloudApp(_NextcloudBasic):
         Use it for actions that change instance wide settings, access, credentials or ownership,
         and for failed authentication. Never pass secrets in ``parameters``.
 
-        .. note:: Requires AppAPI 36 or newer.
+        .. note:: Does nothing on Nextcloud older than 36, which has no audit log endpoint for ExApps.
 
         :param operation: Stable identifier of the action in the form ``<app_id>.entity.action``, starting with
             the ID of this ExApp, e.g. ``my_app.item.created``.
@@ -379,6 +379,8 @@ class NextcloudApp(_NextcloudBasic):
             under it.
         :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
         """
+        if self._session.nc_version["major"] < 36:
+            return
         self._session.ocs(
             "POST",
             f"{self._session.ae_url}/audit_log",
@@ -526,7 +528,7 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
         Use it for actions that change instance wide settings, access, credentials or ownership,
         and for failed authentication. Never pass secrets in ``parameters``.
 
-        .. note:: Requires AppAPI 36 or newer.
+        .. note:: Does nothing on Nextcloud older than 36, which has no audit log endpoint for ExApps.
 
         :param operation: Stable identifier of the action in the form ``<app_id>.entity.action``, starting with
             the ID of this ExApp, e.g. ``my_app.item.created``.
@@ -537,6 +539,8 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
             under it.
         :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
         """
+        if (await self._session.nc_version)["major"] < 36:
+            return
         await self._session.ocs(
             "POST",
             f"{self._session.ae_url}/audit_log",
