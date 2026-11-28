@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- A failed AppAPI authentication raises `AppAPIAuthError`, a `ValueError`, and its message no longer contains the expected or the received app secret.
+- A failed AppAPI authentication raises `AppAPIAuthError`, a `ValueError`, and its message no longer contains the expected or the received app secret. An `AUTHORIZATION-APP-API` header that cannot be decoded counts as failed authentication with the reason `malformed_header`.
 
 ## [0.31.0 - 2026-11-13]
 

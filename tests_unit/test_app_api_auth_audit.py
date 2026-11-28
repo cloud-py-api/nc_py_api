@@ -47,6 +47,8 @@ def client(monkeypatch):
         (_headers(secret="wrong_secret"), "invalid_secret", "admin"),
         (_headers(app_id="other_app"), "wrong_app_id", ""),
         ({}, "missing_headers", ""),
+        ({**_headers(), "AUTHORIZATION-APP-API": "abc"}, "malformed_header", ""),
+        ({**_headers(), "AUTHORIZATION-APP-API": b64encode(b"\xff\xfe:s").decode()}, "malformed_header", ""),
     ],
 )
 def test_failed_authentication_is_audited(client, headers, reason, user_id):
