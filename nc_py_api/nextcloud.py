@@ -11,20 +11,20 @@ from ._exceptions import NextcloudExceptionNotFound
 from ._misc import check_capabilities, require_capabilities
 from ._preferences import AsyncPreferencesAPI, PreferencesAPI
 from ._preferences_ex import (
-	AppConfigExAPI,
-	AsyncAppConfigExAPI,
-	AsyncPreferencesExAPI,
-	PreferencesExAPI,
+    AppConfigExAPI,
+    AsyncAppConfigExAPI,
+    AsyncPreferencesExAPI,
+    PreferencesExAPI,
 )
 from ._session import (
-	AppConfig,
-	AsyncNcSession,
-	AsyncNcSessionApp,
-	AsyncNcSessionBasic,
-	NcSession,
-	NcSessionApp,
-	NcSessionBasic,
-	ServerVersion,
+    AppConfig,
+    AsyncNcSession,
+    AsyncNcSessionApp,
+    AsyncNcSessionBasic,
+    NcSession,
+    NcSessionApp,
+    NcSessionBasic,
+    ServerVersion,
 )
 from ._talk_api import _AsyncTalkAPI, _TalkAPI
 from ._theming import ThemingInfo, get_parsed_theme
