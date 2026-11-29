@@ -11,7 +11,11 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- A failed AppAPI authentication raises `AppAPIAuthError`, a `ValueError`, and its message no longer contains the expected or the received app secret. An `AUTHORIZATION-APP-API` header that cannot be decoded counts as failed authentication with the reason `malformed_header`.
+- A failed AppAPI authentication raises `AppAPIAuthError`, a `ValueError`, and its message no longer contains the expected or the received app secret.
+
+### Fixed
+
+- An `AUTHORIZATION-APP-API` header that is not valid base64 or UTF-8 fails the authentication with 401 instead of a 500 error, also in `anc_app` and `nc_app` without `AppAPIAuthMiddleware`.
 
 ## [0.31.0 - 2026-11-13]
 

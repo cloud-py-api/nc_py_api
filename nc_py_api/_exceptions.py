@@ -55,7 +55,7 @@ class AppAPIAuthError(ValueError):
     """A request to the ExApp failed the AppAPI authentication."""
 
     reason: str
-    """``missing_headers``, ``wrong_app_id``, ``malformed_header`` or ``invalid_secret``"""
+    """``missing_headers``, ``wrong_app_id`` or ``invalid_secret``"""
     user_id: str
     """User the request claims to act for, empty when not known"""
 

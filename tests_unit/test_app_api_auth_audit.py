@@ -1,14 +1,15 @@
 """Tests for writing failed AppAPI authentication of ExApp requests to the audit log."""
 
 from base64 import b64encode
+from typing import Annotated
 from unittest import mock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from nc_py_api import AsyncNextcloudApp
-from nc_py_api.ex_app import AppAPIAuthMiddleware
+from nc_py_api.ex_app import AppAPIAuthMiddleware, anc_app
 
 ENV = {
     "APP_ID": "test_app",
@@ -41,14 +42,18 @@ def client(monkeypatch):
         yield TestClient(app), audit_log
 
 
+BAD_PADDING = "abc"
+NOT_UTF8 = b64encode(b"\xff\xfe:s").decode()
+
+
 @pytest.mark.parametrize(
     ("headers", "reason", "user_id"),
     [
         (_headers(secret="wrong_secret"), "invalid_secret", "admin"),
         (_headers(app_id="other_app"), "wrong_app_id", ""),
         ({}, "missing_headers", ""),
-        ({**_headers(), "AUTHORIZATION-APP-API": "abc"}, "malformed_header", ""),
-        ({**_headers(), "AUTHORIZATION-APP-API": b64encode(b"\xff\xfe:s").decode()}, "malformed_header", ""),
+        ({**_headers(), "AUTHORIZATION-APP-API": BAD_PADDING}, "invalid_secret", ""),
+        ({**_headers(), "AUTHORIZATION-APP-API": NOT_UTF8}, "invalid_secret", ""),
     ],
 )
 def test_failed_authentication_is_audited(client, headers, reason, user_id):
@@ -81,3 +86,19 @@ def test_heartbeat_is_not_audited(client):
     test_client, audit_log = client
     test_client.get("/heartbeat")
     audit_log.assert_not_awaited()
+
+
+@pytest.mark.parametrize("auth", [BAD_PADDING, NOT_UTF8])
+def test_undecodable_header_is_rejected_without_the_middleware(monkeypatch, auth):
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    app = FastAPI()
+
+    @app.get("/action")
+    async def action(_nc: Annotated[AsyncNextcloudApp, Depends(anc_app)]):
+        return {"ok": True}
+
+    response = TestClient(app, raise_server_exceptions=False).get(
+        "/action", headers={**_headers(), "AUTHORIZATION-APP-API": auth}
+    )
+    assert response.status_code == 401

@@ -522,10 +522,7 @@ class NcSessionAppBasic(ABC):
         if headers["EX-APP-ID"] != self.cfg.app_name:
             raise AppAPIAuthError("wrong_app_id", f"Invalid EX-APP-ID:{headers['EX-APP-ID']} != {self.cfg.app_name}")
 
-        try:
-            username, app_secret = get_username_secret_from_headers(headers)
-        except ValueError as e:  # bad base64 padding (binascii.Error) or not UTF-8 (UnicodeDecodeError)
-            raise AppAPIAuthError("malformed_header", f"Malformed AUTHORIZATION-APP-API header: {e}") from None
+        username, app_secret = get_username_secret_from_headers(headers)
         if app_secret != self.cfg.app_secret:
             raise AppAPIAuthError("invalid_secret", "Invalid App secret", username)
         return username
