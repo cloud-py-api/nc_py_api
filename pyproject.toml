@@ -71,6 +71,7 @@ optional-dependencies.dev = [
 ]
 optional-dependencies.dev-min = [
   "coverage",
+  "httpx2",
   "huggingface-hub",
   "pillow",
   "pre-commit",

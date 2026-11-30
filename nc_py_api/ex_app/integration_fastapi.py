@@ -30,7 +30,7 @@ from filelock import Timeout as FileLockTimeout
 from starlette.requests import HTTPConnection, Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .._exceptions import ModelFetchError
+from .._exceptions import AppAPIAuthError, ModelFetchError
 from .._misc import get_username_secret_from_headers
 from ..nextcloud import AsyncNextcloudApp, NextcloudApp
 from ..talk_bot import TalkBotMessage
@@ -409,7 +409,11 @@ def _request_sign_check(request: HTTPConnection, nextcloud_app: NextcloudApp | A
 
 
 class AppAPIAuthMiddleware:
-    """Pure ASGI AppAPIAuth Middleware."""
+    """Pure ASGI AppAPIAuth Middleware.
+
+    Requests that fail the authentication are written to the admin audit log of Nextcloud
+    as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer.
+    """
 
     _disable_for: list[str]
 
@@ -431,10 +435,13 @@ class AppAPIAuthMiddleware:
         conn = HTTPConnection(scope)
         url_path = conn.url.path.lstrip("/")
         if not any(fnmatch.fnmatch(url_path, i) for i in self._disable_for):
+            nc = AsyncNextcloudApp()
             try:
-                scope["username"] = _request_sign_check(conn, AsyncNextcloudApp())
-            except HTTPException as exc:
-                response = self._on_error(exc.status_code, exc.detail)
+                scope["username"] = nc._session.sign_check(conn)  # noqa pylint: disable=protected-access
+            except AppAPIAuthError as e:
+                print(e)
+                await _audit_auth_failure(nc, conn, e)
+                response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
                 await response(scope, receive, send)
                 return
 
@@ -443,3 +450,17 @@ class AppAPIAuthMiddleware:
     @staticmethod
     def _on_error(status_code: int = 400, content: str = "") -> PlainTextResponse:
         return PlainTextResponse(content, status_code=status_code)
+
+
+async def _audit_auth_failure(nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError) -> None:
+    with contextlib.suppress(Exception):
+        await nc.audit_log(
+            f"{nc.app_cfg.app_name}.app_api_auth.failed",
+            "Failed AppAPI authentication of a request to the ExApp: %s",
+            {
+                "reason": error.reason,
+                "userId": error.user_id,
+                "remoteAddress": conn.client.host if conn.client else "",
+                "path": conn.url.path,
+            },
+        )
