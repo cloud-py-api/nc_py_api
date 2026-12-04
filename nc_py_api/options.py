@@ -32,9 +32,10 @@ except (TypeError, ValueError):
 NPA_RETRIES: int
 """How often a failed request to Nextcloud is retried, ``0`` (never) by default.
 
-A number retries connection and read errors. To also retry responses such as ``429``, with backoff,
-pass a ``niquests.RetryConfiguration`` as ``npa_retries`` instead; with ``raise_on_status=False`` the
-last answer still raises ``NextcloudException`` once the retries are used up."""
+A number retries connection errors, and read errors for idempotent methods (``GET``, ``PUT``, ``DELETE``, ...).
+To also retry responses such as ``429``, with backoff, pass a ``niquests.RetryConfiguration`` as
+``npa_retries`` instead, and set ``raise_on_status=False`` on it: the last answer then still raises
+``NextcloudException`` once the retries are used up. Without it niquests raises its own ``RetryError``."""
 try:
     NPA_RETRIES = int(environ.get("NPA_RETRIES", 0))
 except (TypeError, ValueError):
