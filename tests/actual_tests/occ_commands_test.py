@@ -36,14 +36,12 @@ def test_occ_commands_registration(nc_app):
     assert result2.action_handler == "some_url2"
     assert result2.hidden is False
     assert result2.usages == []
-    assert result2.arguments == [
-        {
-            "name": "argument_name",
-            "mode": "required",
-            "description": "Description of the argument",
-            "default": "default_value",
-        }
-    ]
+    assert result2.arguments == [{
+        "name": "argument_name",
+        "mode": "required",
+        "description": "Description of the argument",
+        "default": "default_value",
+    }]
     assert result2.options == []
     nc_app.occ_commands.register(
         "test_occ_name",
@@ -97,14 +95,12 @@ async def test_occ_commands_registration_async(anc_app):
     assert result2.action_handler == "some_url2"
     assert result2.hidden is False
     assert result2.usages == []
-    assert result2.arguments == [
-        {
-            "name": "argument_name",
-            "mode": "required",
-            "description": "Description of the argument",
-            "default": "default_value",
-        }
-    ]
+    assert result2.arguments == [{
+        "name": "argument_name",
+        "mode": "required",
+        "description": "Description of the argument",
+        "default": "default_value",
+    }]
     assert result2.options == []
     await anc_app.occ_commands.register(
         "test_occ_name",
