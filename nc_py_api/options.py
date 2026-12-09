@@ -35,13 +35,16 @@ NPA_RETRIES: int
 A number retries connection errors and, for idempotent methods (``GET``, ``PUT``, ``DELETE``, ...), read errors
 and ``413``/``429``/``503`` answers that carry a ``Retry-After`` header, after waiting as long as it says.
 
-To retry ``429`` without ``Retry-After`` (as Nextcloud's rate limiter answers), pass a
-``niquests.RetryConfiguration`` as ``npa_retries`` instead, e.g.
-``RetryConfiguration(total=3, status_forcelist={429}, backoff_factor=1, raise_on_status=False)``:
-``status_forcelist`` must name the status (it is empty by default), ``backoff_factor`` sets the wait
-between attempts (``0`` by default, so no wait), and the method must be in ``allowed_methods``
-(idempotent methods by default). With ``raise_on_status=False`` the last answer still raises
-``NextcloudException`` once the retries are used up; without it niquests raises its own ``RetryError``."""
+For finer control pass a ``niquests.RetryConfiguration`` as ``npa_retries``. Like a number, it retries
+``413``/``429``/``503`` answers with ``Retry-After`` after waiting as long as the header says. Any other
+answer, such as the ``429`` without ``Retry-After`` that Nextcloud's rate limiter sends, is retried only
+if ``status_forcelist`` names its status (it is empty by default). Before such a retry it waits
+``backoff_factor * 2 ** (n - 1)`` seconds from the second retry on; the first is immediate, and
+``backoff_factor`` is ``0`` by default. Only methods in ``allowed_methods`` are retried (idempotent ones by
+default). For example ``RetryConfiguration(total=3, status_forcelist={429}, backoff_factor=1,
+raise_on_status=False)`` retries such a ``429`` after 0, 2 and 4 seconds. With ``raise_on_status=False`` the
+last answer still raises ``NextcloudException`` once the retries are used up; without it niquests raises
+its own ``RetryError``."""
 try:
     NPA_RETRIES = int(environ.get("NPA_RETRIES", 0))
 except (TypeError, ValueError):
