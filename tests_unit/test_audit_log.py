@@ -1,5 +1,6 @@
 """Tests for writing to the admin audit log of Nextcloud, including failed AppAPI authentication of requests."""
 
+import asyncio
 from base64 import b64encode
 from typing import Annotated
 from unittest import mock
@@ -9,7 +10,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from nc_py_api import AsyncNextcloudApp, NextcloudApp
-from nc_py_api.ex_app import AppAPIAuthMiddleware, anc_app
+from nc_py_api.ex_app import AppAPIAuthMiddleware, anc_app, integration_fastapi
 
 ENV = {
     "APP_ID": "test_app",
@@ -131,6 +132,41 @@ def test_heartbeat_is_not_audited(client):
     test_client, audit_log = client
     test_client.get("/heartbeat")
     audit_log.assert_not_awaited()
+
+
+def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
+    test_client, audit_log = client
+    with mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic:
+        for _ in range(3):
+            assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
+        assert test_client.get("/action").status_code == 401
+        assert [c.args[2]["reason"] for c in audit_log.await_args_list] == ["invalid_secret", "missing_headers"]
+
+        monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
+    assert audit_log.await_count == 3
+
+
+def test_slow_audit_log_does_not_hold_back_the_401(client, monkeypatch):
+    test_client, audit_log = client
+    monkeypatch.setattr(integration_fastapi, "AUDIT_TIMEOUT_SECONDS", 0.05)
+
+    async def unreachable_nextcloud(*_args):
+        await asyncio.sleep(30)
+
+    audit_log.side_effect = unreachable_nextcloud
+    response = test_client.get("/action", headers=_headers(secret="wrong_secret"))
+    assert response.status_code == 401
+    assert response.elapsed.total_seconds() < 5
+
+
+def test_client_values_are_truncated(client):
+    test_client, audit_log = client
+    long = "x" * 1000
+    test_client.get(f"/{long}", headers=_headers(user=long, secret="wrong_secret"))
+    parameters = audit_log.await_args.args[2]
+    assert parameters["userId"] == long[: integration_fastapi.AUDIT_VALUE_MAX_LENGTH]
+    assert len(parameters["path"]) == integration_fastapi.AUDIT_VALUE_MAX_LENGTH
 
 
 @pytest.mark.parametrize("auth", [BAD_PADDING, NOT_UTF8])

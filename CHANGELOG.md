@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - `NextcloudApp.audit_log()` and `AsyncNextcloudApp.audit_log()` write an entry to the admin audit log of Nextcloud 36 and newer; on older versions they do nothing.
-- `AppAPIAuthMiddleware` writes requests that fail the AppAPI authentication to the admin audit log as `<app_id>.app_api_auth.failed`, with the reason, the claimed user, the remote address and the path.
+- `AppAPIAuthMiddleware` writes requests that fail the AppAPI authentication to the admin audit log as `<app_id>.app_api_auth.failed`, with the reason, the claimed user, the remote address and the path. It writes at most one entry per reason a minute, waits at most 3 seconds for it before answering 401, and cuts the user and the path to 256 characters.
 
 ### Changed
 
