@@ -362,6 +362,31 @@ class NextcloudApp(_NextcloudBasic):
         with contextlib.suppress(Exception):
             self._session.ocs("POST", f"{self._session.ae_url}/log", json={"level": int_log_lvl, "message": content})
 
+    def audit_log(self, operation: str, message: str, parameters: dict[str, str | int | float | bool | None]) -> None:
+        """Writes an entry to the admin audit log of Nextcloud.
+
+        Use it for actions that change instance wide settings, access, credentials or ownership,
+        and for failed authentication. Never pass secrets in ``parameters``.
+
+        .. note:: Does nothing on Nextcloud older than 36, which has no audit log endpoint for ExApps.
+
+        :param operation: Stable identifier of the action in the form ``<app_id>.entity.action``, starting with
+            the ID of this ExApp, e.g. ``my_app.item.created``.
+        :param message: Message with a ``%s`` placeholder for each of the first parameters, in order. ``%%`` writes
+            a ``%``; other ``%`` directives are rejected.
+        :param parameters: Named values for the placeholders of the message, optionally followed by more context.
+            There must be at least as many as placeholders. ``appId`` is reserved: the ID of the ExApp is added
+            under it.
+        :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
+        """
+        if self._session.nc_version["major"] < 36:
+            return
+        self._session.ocs(
+            "POST",
+            f"{self._session.ae_url}/audit_log",
+            json={"operation": operation, "message": message, "parameters": parameters},
+        )
+
     def users_list(self) -> list[str]:
         """Returns list of users on the Nextcloud instance."""
         return self._session.ocs("GET", f"{self._session.ae_url}/users")
@@ -494,6 +519,33 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
             await self._session.ocs(
                 "POST", f"{self._session.ae_url}/log", json={"level": int_log_lvl, "message": content}
             )
+
+    async def audit_log(
+        self, operation: str, message: str, parameters: dict[str, str | int | float | bool | None]
+    ) -> None:
+        """Writes an entry to the admin audit log of Nextcloud.
+
+        Use it for actions that change instance wide settings, access, credentials or ownership,
+        and for failed authentication. Never pass secrets in ``parameters``.
+
+        .. note:: Does nothing on Nextcloud older than 36, which has no audit log endpoint for ExApps.
+
+        :param operation: Stable identifier of the action in the form ``<app_id>.entity.action``, starting with
+            the ID of this ExApp, e.g. ``my_app.item.created``.
+        :param message: Message with a ``%s`` placeholder for each of the first parameters, in order. ``%%`` writes
+            a ``%``; other ``%`` directives are rejected.
+        :param parameters: Named values for the placeholders of the message, optionally followed by more context.
+            There must be at least as many as placeholders. ``appId`` is reserved: the ID of the ExApp is added
+            under it.
+        :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
+        """
+        if (await self._session.nc_version)["major"] < 36:
+            return
+        await self._session.ocs(
+            "POST",
+            f"{self._session.ae_url}/audit_log",
+            json={"operation": operation, "message": message, "parameters": parameters},
+        )
 
     async def users_list(self) -> list[str]:
         """Returns list of users on the Nextcloud instance."""

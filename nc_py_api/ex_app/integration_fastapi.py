@@ -30,12 +30,19 @@ from filelock import Timeout as FileLockTimeout
 from starlette.requests import HTTPConnection, Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .._exceptions import ModelFetchError
+from .._exceptions import AppAPIAuthError, ModelFetchError
 from .._misc import get_username_secret_from_headers
 from ..nextcloud import AsyncNextcloudApp, NextcloudApp
 from ..talk_bot import TalkBotMessage
 from .defs import LogLvl
 from .misc import persistent_storage
+
+AUDIT_THROTTLE_SECONDS = 60
+"""Minimum time between two audit log entries for the same reason of failed AppAPI authentication."""
+AUDIT_TIMEOUT_SECONDS = 3
+"""Timeout for an audit log request to succeed, done sync-ly in an unauthenticated request window."""
+AUDIT_VALUE_MAX_LENGTH = 256
+"""Length the values that the unauthenticated client sends are cut to in the audit log entry."""
 
 MODEL_FETCH_RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 """Statuses for which downloading a model file is retried; model hosters answer ``429`` when rate-limiting."""
@@ -409,9 +416,15 @@ def _request_sign_check(request: HTTPConnection, nextcloud_app: NextcloudApp | A
 
 
 class AppAPIAuthMiddleware:
-    """Pure ASGI AppAPIAuth Middleware."""
+    """Pure ASGI AppAPIAuth Middleware.
+
+    Requests that fail the authentication are written to the admin audit log of Nextcloud
+    as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer, at most one entry per reason a minute,
+    so that unauthenticated requests cannot fill the audit log.
+    """
 
     _disable_for: list[str]
+    _last_audit: dict[str, float]
 
     def __init__(
         self,
@@ -421,6 +434,7 @@ class AppAPIAuthMiddleware:
         self.app = app
         disable_for = [] if disable_for is None else [i.lstrip("/") for i in disable_for]
         self._disable_for = [i for i in disable_for if i != "heartbeat"] + ["heartbeat"]
+        self._last_audit = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Method that will be called by Starlette for each event."""
@@ -431,10 +445,16 @@ class AppAPIAuthMiddleware:
         conn = HTTPConnection(scope)
         url_path = conn.url.path.lstrip("/")
         if not any(fnmatch.fnmatch(url_path, i) for i in self._disable_for):
+            nc = AsyncNextcloudApp()
             try:
-                scope["username"] = _request_sign_check(conn, AsyncNextcloudApp())
-            except HTTPException as exc:
-                response = self._on_error(exc.status_code, exc.detail)
+                scope["username"] = nc._session.sign_check(conn)  # noqa pylint: disable=protected-access
+            except AppAPIAuthError as e:
+                print(e)
+                now = time.monotonic()
+                if now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS:
+                    self._last_audit[e.reason] = now
+                    await _audit_auth_failure(nc, conn, e)
+                response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
                 await response(scope, receive, send)
                 return
 
@@ -443,3 +463,20 @@ class AppAPIAuthMiddleware:
     @staticmethod
     def _on_error(status_code: int = 400, content: str = "") -> PlainTextResponse:
         return PlainTextResponse(content, status_code=status_code)
+
+
+async def _audit_auth_failure(nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError) -> None:
+    # Bounded, so that a slow or unreachable Nextcloud does not hold back the 401
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
+            await nc.audit_log(
+                f"{nc.app_cfg.app_name}.app_api_auth.failed",
+                "Failed AppAPI authentication of a request to the ExApp: %s",
+                {
+                    "reason": error.reason,
+                    # Sent by the unauthenticated client, so cut to a sane length
+                    "userId": error.user_id[:AUDIT_VALUE_MAX_LENGTH],
+                    "remoteAddress": conn.client.host if conn.client else "",
+                    "path": conn.url.path[:AUDIT_VALUE_MAX_LENGTH],
+                },
+            )

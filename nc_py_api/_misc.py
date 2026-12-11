@@ -79,9 +79,9 @@ def nc_iso_time_to_datetime(iso8601_time: str) -> datetime:
 
 
 def get_username_secret_from_headers(headers: dict) -> tuple[str, str]:
-    """Returns tuple with ``username`` and ``app_secret`` from headers."""
-    auth_aa = b64decode(headers.get("AUTHORIZATION-APP-API", "")).decode("UTF-8")
+    """Returns tuple with ``username`` and ``app_secret`` from headers, both empty if the header cannot be decoded."""
     try:
+        auth_aa = b64decode(headers.get("AUTHORIZATION-APP-API", "")).decode("UTF-8")
         username, app_secret = auth_aa.split(":", maxsplit=1)
     except ValueError:
         return "", ""
