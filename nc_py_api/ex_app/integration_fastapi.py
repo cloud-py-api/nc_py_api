@@ -17,12 +17,12 @@ from urllib.parse import urlparse
 
 import niquests
 from fastapi import (
-	BackgroundTasks,
-	Depends,
-	FastAPI,
-	HTTPException,
-	staticfiles,
-	status,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    HTTPException,
+    staticfiles,
+    status,
 )
 from fastapi.responses import JSONResponse, PlainTextResponse
 from filelock import FileLock
