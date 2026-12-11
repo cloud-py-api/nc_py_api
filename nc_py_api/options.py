@@ -46,7 +46,7 @@ raise_on_status=False)`` retries such a ``429`` after 0, 2 and 4 seconds. With `
 last answer still raises ``NextcloudException`` once the retries are used up; without it niquests raises
 its own ``RetryError``."""
 try:
-    NPA_RETRIES = int(environ.get("NPA_RETRIES", 0))
+    NPA_RETRIES = int(environ.get("NPA_RETRIES", "0"))
 except (TypeError, ValueError):
     NPA_RETRIES = 0
 
