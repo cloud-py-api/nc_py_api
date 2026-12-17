@@ -43,6 +43,16 @@ def test_timeouts():
             env_f.write('NPA_NC_CERT=""')
         r = run(check_command, stderr=PIPE, env={}, cwd=project_dir, check=False)
         assert not r.stderr
+        check_command = [sys.executable, "-c", "import nc_py_api\nassert nc_py_api.options.CHUNKED_UPLOAD_V2 is False"]
+        with open(env_file, "w") as env_f:
+            env_f.write("CHUNKED_UPLOAD_V2=0")
+        r = run(check_command, stderr=PIPE, env={}, cwd=project_dir, check=False)
+        assert not r.stderr
+        check_command = [sys.executable, "-c", "import nc_py_api\nassert nc_py_api.options.CHUNKED_UPLOAD_V2 is True"]
+        with open(env_file, "w") as env_f:
+            env_f.write("")
+        r = run(check_command, stderr=PIPE, env={}, cwd=project_dir, check=False)
+        assert not r.stderr
     finally:
         if os.path.exists(env_backup_file):
             os.rename(env_backup_file, env_file)

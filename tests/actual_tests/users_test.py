@@ -267,8 +267,8 @@ def test_avatars(nc):
     for i in (im, im_64, im_black, im_64_black):
         img = Image.open(BytesIO(i))
         img.load()
-    with pytest.raises(NextcloudException):
-        nc.users.get_avatar("not_existing_user")
+    # An unknown user gets a generic avatar instead of a 404 since nextcloud/server#67205
+    Image.open(BytesIO(nc.users.get_avatar("not_existing_user"))).load()
 
 
 @pytest.mark.asyncio(scope="session")
@@ -282,5 +282,5 @@ async def test_avatars_async(anc):
     for i in (im, im_64, im_black, im_64_black):
         img = Image.open(BytesIO(i))
         img.load()
-    with pytest.raises(NextcloudException):
-        await anc.users.get_avatar("not_existing_user")
+    # An unknown user gets a generic avatar instead of a 404 since nextcloud/server#67205
+    Image.open(BytesIO(await anc.users.get_avatar("not_existing_user"))).load()
