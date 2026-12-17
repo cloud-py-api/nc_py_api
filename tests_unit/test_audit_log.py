@@ -109,7 +109,7 @@ def test_failed_authentication_is_audited(client, headers, reason, user_id):
     audit_log.assert_awaited_once_with(
         "test_app.app_api_auth.failed",
         "Failed AppAPI authentication of a request to the ExApp: %s",
-        {"reason": reason, "userId": user_id, "remoteAddress": "testclient", "path": "/action"},
+        {"reason": reason, "userId": user_id, "remoteAddress": "testclient", "path": "/action", "suppressed": 0},
     )
     assert "wrong_secret" not in str(audit_log.await_args)
 
@@ -144,7 +144,7 @@ def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
 
         monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
-    assert audit_log.await_count == 3
+    assert [c.args[2]["suppressed"] for c in audit_log.await_args_list] == [0, 0, 2]
 
 
 def test_slow_audit_log_does_not_hold_back_the_401(client, monkeypatch):

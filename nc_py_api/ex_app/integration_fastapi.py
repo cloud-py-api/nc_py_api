@@ -420,11 +420,13 @@ class AppAPIAuthMiddleware:
 
     Requests that fail the authentication are written to the admin audit log of Nextcloud
     as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer, at most one entry per reason a minute,
-    so that unauthenticated requests cannot fill the audit log.
+    so that unauthenticated requests cannot fill the audit log. Each entry carries in ``suppressed``
+    the number of failures with the same reason skipped since the previous one.
     """
 
     _disable_for: list[str]
     _last_audit: dict[str, float]
+    _suppressed: dict[str, int]
 
     def __init__(
         self,
@@ -435,6 +437,7 @@ class AppAPIAuthMiddleware:
         disable_for = [] if disable_for is None else [i.lstrip("/") for i in disable_for]
         self._disable_for = [i for i in disable_for if i != "heartbeat"] + ["heartbeat"]
         self._last_audit = {}
+        self._suppressed = {}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Method that will be called by Starlette for each event."""
@@ -453,7 +456,9 @@ class AppAPIAuthMiddleware:
                 now = time.monotonic()
                 if now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS:
                     self._last_audit[e.reason] = now
-                    await _audit_auth_failure(nc, conn, e)
+                    await _audit_auth_failure(nc, conn, e, self._suppressed.pop(e.reason, 0))
+                else:
+                    self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
                 response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
                 await response(scope, receive, send)
                 return
@@ -465,7 +470,9 @@ class AppAPIAuthMiddleware:
         return PlainTextResponse(content, status_code=status_code)
 
 
-async def _audit_auth_failure(nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError) -> None:
+async def _audit_auth_failure(
+    nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError, suppressed: int
+) -> None:
     # Bounded, so that a slow or unreachable Nextcloud does not hold back the 401
     with contextlib.suppress(Exception):
         async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
@@ -478,5 +485,7 @@ async def _audit_auth_failure(nc: AsyncNextcloudApp, conn: HTTPConnection, error
                     "userId": error.user_id[:AUDIT_VALUE_MAX_LENGTH],
                     "remoteAddress": conn.client.host if conn.client else "",
                     "path": conn.url.path[:AUDIT_VALUE_MAX_LENGTH],
+                    # Failures with this reason skipped by the throttle since the previous entry
+                    "suppressed": suppressed,
                 },
             )
