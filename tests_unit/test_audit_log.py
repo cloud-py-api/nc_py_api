@@ -5,7 +5,7 @@ from base64 import b64encode
 from typing import Annotated
 from unittest import mock
 
-import httpx
+import httpx2
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -199,7 +199,7 @@ async def test_failures_during_a_failed_audit_write_are_kept():
         ) as audit_log,
         mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic,
     ):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as c:
             first = asyncio.create_task(c.get("/action"))
             while not audit_log.await_count:
                 await asyncio.sleep(0)
