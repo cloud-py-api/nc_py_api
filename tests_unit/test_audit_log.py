@@ -5,6 +5,7 @@ from base64 import b64encode
 from typing import Annotated
 from unittest import mock
 
+import httpx
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -99,7 +100,14 @@ async def test_async_audit_log_is_only_sent_from_nextcloud_36(major, sent):
         mock.patch.object(nc._session, "ocs", new_callable=mock.AsyncMock) as ocs,
     ):
         await nc.audit_log(*ENTRY)
-    assert ocs.await_count == (1 if sent else 0)
+    if sent:
+        ocs.assert_awaited_once_with(
+            "POST",
+            "/ocs/v1.php/apps/app_api/api/v1/audit_log",
+            json={"operation": ENTRY[0], "message": ENTRY[1], "parameters": ENTRY[2]},
+        )
+    else:
+        ocs.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -112,7 +120,7 @@ async def test_async_audit_log_is_only_sent_from_nextcloud_36(major, sent):
         ({**_headers(), "AUTHORIZATION-APP-API": NOT_UTF8}, "invalid_secret", ""),
     ],
 )
-def test_failed_authentication_is_audited(client, headers, reason, user_id):
+def test_failed_authentication_is_audited(client, capsys, headers, reason, user_id):
     test_client, audit_log = client
     response = test_client.get("/action", headers=headers)
     assert response.status_code == 401
@@ -122,6 +130,9 @@ def test_failed_authentication_is_audited(client, headers, reason, user_id):
         {"reason": reason, "userId": user_id, "remoteAddress": "testclient", "path": "/action", "suppressed": 0},
     )
     assert "wrong_secret" not in str(audit_log.await_args)
+    printed = capsys.readouterr().out
+    assert "wrong_secret" not in printed
+    assert "right_secret" not in printed
 
 
 def test_successful_authentication_is_not_audited(client):
@@ -154,7 +165,10 @@ def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
 
         monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
-    assert [c.args[2]["suppressed"] for c in audit_log.await_args_list] == [0, 0, 2]
+
+        monotonic.return_value = 1000.0 + 2 * integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
+    assert [c.args[2]["suppressed"] for c in audit_log.await_args_list] == [0, 0, 2, 0]
 
 
 def test_failures_are_counted_again_when_the_audit_log_fails(client):
@@ -168,6 +182,36 @@ def test_failures_are_counted_again_when_the_audit_log_fails(client):
         monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action").status_code == 401
     assert audit_log.await_args.args[2]["suppressed"] == 2
+
+
+async def test_failures_during_a_failed_audit_write_are_kept():
+    app = FastAPI()
+    app.add_middleware(AppAPIAuthMiddleware)
+    nextcloud_back = asyncio.Event()
+
+    async def unreachable_nextcloud(*_args):
+        await nextcloud_back.wait()
+        raise RuntimeError("Nextcloud unreachable")
+
+    with (
+        mock.patch.object(
+            AsyncNextcloudApp, "audit_log", new_callable=mock.AsyncMock, side_effect=unreachable_nextcloud
+        ) as audit_log,
+        mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic,
+    ):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+            first = asyncio.create_task(c.get("/action"))
+            while not audit_log.await_count:
+                await asyncio.sleep(0)
+            for _ in range(2):
+                assert (await c.get("/action")).status_code == 401
+            nextcloud_back.set()
+            assert (await first).status_code == 401
+
+            audit_log.side_effect = None
+            monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+            assert (await c.get("/action")).status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 3
 
 
 def test_slow_audit_log_does_not_hold_back_the_401(client, monkeypatch):
