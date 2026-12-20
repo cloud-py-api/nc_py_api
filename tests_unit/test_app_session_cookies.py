@@ -35,11 +35,17 @@ def nextcloud(monkeypatch):
     server.shutdown()
 
 
+def _assert_session_cookie_not_sent_back():
+    # XDEBUG_SESSION may be set on purpose, only the cookie from Nextcloud must not come back
+    assert len(_Handler.cookies_received) == 2
+    assert not any("nc_session" in (cookie or "") for cookie in _Handler.cookies_received)
+
+
 def test_session_cookie_is_not_sent_back(nextcloud):
     adapter = NextcloudApp()._session.adapter
     adapter.get(f"{nextcloud}/status.php")
     adapter.get(f"{nextcloud}/status.php")
-    assert _Handler.cookies_received == [None, None]
+    _assert_session_cookie_not_sent_back()
 
 
 @pytest.mark.asyncio
@@ -47,4 +53,4 @@ async def test_session_cookie_is_not_sent_back_async(nextcloud):
     adapter = AsyncNextcloudApp()._session.adapter
     await adapter.get(f"{nextcloud}/status.php")
     await adapter.get(f"{nextcloud}/status.php")
-    assert _Handler.cookies_received == [None, None]
+    _assert_session_cookie_not_sent_back()
