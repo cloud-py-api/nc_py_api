@@ -419,9 +419,9 @@ class AppAPIAuthMiddleware:
     """Pure ASGI AppAPIAuth Middleware.
 
     Requests that fail the authentication are written to the admin audit log of Nextcloud
-    as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer, at most one entry per reason a minute,
-    so that unauthenticated requests cannot fill the audit log. Each entry carries in ``suppressed``
-    the number of failures with the same reason skipped since the previous one.
+    as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer, at most one entry per reason a minute
+    in each process, so that unauthenticated requests cannot fill the audit log. Each entry carries in
+    ``suppressed`` the number of failures with the same reason that are not in the log since the previous one.
     """
 
     _disable_for: list[str]
@@ -456,7 +456,9 @@ class AppAPIAuthMiddleware:
                 now = time.monotonic()
                 if now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS:
                     self._last_audit[e.reason] = now
-                    await _audit_auth_failure(nc, conn, e, self._suppressed.pop(e.reason, 0))
+                    suppressed = self._suppressed.pop(e.reason, 0)
+                    if not await _audit_auth_failure(nc, conn, e, suppressed):
+                        self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + suppressed + 1
                 else:
                     self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
                 response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
@@ -472,13 +474,14 @@ class AppAPIAuthMiddleware:
 
 async def _audit_auth_failure(
     nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError, suppressed: int
-) -> None:
+) -> bool:
+    """Returns False if the request to the audit log failed or timed out."""
     # Bounded, so that a slow or unreachable Nextcloud does not hold back the 401
-    with contextlib.suppress(Exception):
+    try:
         async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
             await nc.audit_log(
                 f"{nc.app_cfg.app_name}.app_api_auth.failed",
-                "Failed AppAPI authentication of a request to the ExApp: %s",
+                "Failed AppAPI authentication of a request: {reason}",
                 {
                     "reason": error.reason,
                     # Sent by the unauthenticated client, so cut to a sane length
@@ -489,3 +492,6 @@ async def _audit_auth_failure(
                     "suppressed": suppressed,
                 },
             )
+    except Exception:  # noqa pylint: disable=broad-exception-caught
+        return False
+    return True

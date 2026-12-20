@@ -18,7 +18,7 @@ ENV = {
     "APP_SECRET": "right_secret",
     "NEXTCLOUD_URL": "http://nextcloud.invalid",
 }
-ENTRY = ("test_app.item.created", "Item %s was created", {"item": "a"})
+ENTRY = ("test_app.item.created", "Item {item} was created", {"item": "a"})
 BAD_PADDING = "abc"
 NOT_UTF8 = b64encode(b"\xff\xfe:s").decode()
 
@@ -74,6 +74,16 @@ def test_audit_log_is_only_sent_from_nextcloud_36(major, sent):
         ocs.assert_not_called()
 
 
+def test_audit_log_parameters_are_optional():
+    nc = NextcloudApp()
+    with (
+        mock.patch.object(type(nc._session), "nc_version", new_callable=mock.PropertyMock, return_value=_version(36)),
+        mock.patch.object(nc._session, "ocs") as ocs,
+    ):
+        nc.audit_log(ENTRY[0], "Item was created")
+    assert ocs.call_args.kwargs["json"]["parameters"] == {}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("major", "sent"), [(35, False), (36, True)])
 async def test_async_audit_log_is_only_sent_from_nextcloud_36(major, sent):
@@ -108,7 +118,7 @@ def test_failed_authentication_is_audited(client, headers, reason, user_id):
     assert response.status_code == 401
     audit_log.assert_awaited_once_with(
         "test_app.app_api_auth.failed",
-        "Failed AppAPI authentication of a request to the ExApp: %s",
+        "Failed AppAPI authentication of a request: {reason}",
         {"reason": reason, "userId": user_id, "remoteAddress": "testclient", "path": "/action", "suppressed": 0},
     )
     assert "wrong_secret" not in str(audit_log.await_args)
@@ -145,6 +155,19 @@ def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
         monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
     assert [c.args[2]["suppressed"] for c in audit_log.await_args_list] == [0, 0, 2]
+
+
+def test_failures_are_counted_again_when_the_audit_log_fails(client):
+    test_client, audit_log = client
+    audit_log.side_effect = RuntimeError("Nextcloud unreachable")
+    with mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic:
+        assert test_client.get("/action").status_code == 401
+        assert test_client.get("/action").status_code == 401
+
+        audit_log.side_effect = None
+        monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 2
 
 
 def test_slow_audit_log_does_not_hold_back_the_401(client, monkeypatch):

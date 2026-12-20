@@ -6,16 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- `NextcloudApp.audit_log()` and `AsyncNextcloudApp.audit_log()` write an entry to the admin audit log of Nextcloud 36 and newer; on older versions they do nothing.
-- `AppAPIAuthMiddleware` writes requests that fail the AppAPI authentication to the admin audit log as `<app_id>.app_api_auth.failed`, with the reason, the claimed user, the remote address and the path. It writes at most one entry per reason a minute, with the number of failures skipped since the previous one in `suppressed`, waits at most 3 seconds for it before answering 401, and cuts the user and the path to 256 characters.
+- `NextcloudApp.audit_log()` and `AsyncNextcloudApp.audit_log()` write an entry to the admin audit log of Nextcloud 36 and newer. #475
+- `AppAPIAuthMiddleware` writes failed AppAPI authentication to the admin audit log, at most once per reason a minute. #475
 
 ### Changed
 
-- A failed AppAPI authentication raises `AppAPIAuthError`, a `ValueError`, and its message no longer contains the expected or the received app secret.
+- A failed AppAPI authentication raises `AppAPIAuthError`, and its message no longer contains the app secret. #475
 
 ### Fixed
 
-- An `AUTHORIZATION-APP-API` header that is not valid base64 or UTF-8 fails the authentication with 401 instead of a 500 error, also in `anc_app` and `nc_app` without `AppAPIAuthMiddleware`.
+- An `AUTHORIZATION-APP-API` header that cannot be decoded fails with 401 instead of 500 in `nc_app` and `anc_app` without `AppAPIAuthMiddleware`. #475
 
 ## [0.31.0 - 2026-11-13]
 

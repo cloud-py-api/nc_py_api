@@ -362,7 +362,9 @@ class NextcloudApp(_NextcloudBasic):
         with contextlib.suppress(Exception):
             self._session.ocs("POST", f"{self._session.ae_url}/log", json={"level": int_log_lvl, "message": content})
 
-    def audit_log(self, operation: str, message: str, parameters: dict[str, str | int | float | bool | None]) -> None:
+    def audit_log(
+        self, operation: str, message: str, parameters: dict[str, str | int | float | bool | None] | None = None
+    ) -> None:
         """Writes an entry to the admin audit log of Nextcloud.
 
         Use it for actions that change instance wide settings, access, credentials or ownership,
@@ -372,11 +374,11 @@ class NextcloudApp(_NextcloudBasic):
 
         :param operation: Stable identifier of the action in the form ``<app_id>.entity.action``, starting with
             the ID of this ExApp, e.g. ``my_app.item.created``.
-        :param message: Message with a ``%s`` placeholder for each of the first parameters, in order. ``%%`` writes
-            a ``%``; other ``%`` directives are rejected.
-        :param parameters: Named values for the placeholders of the message, optionally followed by more context.
-            There must be at least as many as placeholders. ``appId`` is reserved: the ID of the ExApp is added
-            under it.
+        :param message: Message that Nextcloud writes after ``ExApp <app_id>: ``. ``{name}`` is replaced by the value
+            of the parameter ``name`` and ``{appId}`` by the ID of the ExApp. At most 4096 characters, also after the
+            placeholders are filled.
+        :param parameters: At most 32 values for the placeholders of the message and more context, strings of at most
+            4096 characters. ``appId`` is reserved: the ID of the ExApp is added under it.
         :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
         """
         if self._session.nc_version["major"] < 36:
@@ -384,7 +386,7 @@ class NextcloudApp(_NextcloudBasic):
         self._session.ocs(
             "POST",
             f"{self._session.ae_url}/audit_log",
-            json={"operation": operation, "message": message, "parameters": parameters},
+            json={"operation": operation, "message": message, "parameters": parameters or {}},
         )
 
     def users_list(self) -> list[str]:
@@ -521,7 +523,7 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
             )
 
     async def audit_log(
-        self, operation: str, message: str, parameters: dict[str, str | int | float | bool | None]
+        self, operation: str, message: str, parameters: dict[str, str | int | float | bool | None] | None = None
     ) -> None:
         """Writes an entry to the admin audit log of Nextcloud.
 
@@ -532,11 +534,11 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
 
         :param operation: Stable identifier of the action in the form ``<app_id>.entity.action``, starting with
             the ID of this ExApp, e.g. ``my_app.item.created``.
-        :param message: Message with a ``%s`` placeholder for each of the first parameters, in order. ``%%`` writes
-            a ``%``; other ``%`` directives are rejected.
-        :param parameters: Named values for the placeholders of the message, optionally followed by more context.
-            There must be at least as many as placeholders. ``appId`` is reserved: the ID of the ExApp is added
-            under it.
+        :param message: Message that Nextcloud writes after ``ExApp <app_id>: ``. ``{name}`` is replaced by the value
+            of the parameter ``name`` and ``{appId}`` by the ID of the ExApp. At most 4096 characters, also after the
+            placeholders are filled.
+        :param parameters: At most 32 values for the placeholders of the message and more context, strings of at most
+            4096 characters. ``appId`` is reserved: the ID of the ExApp is added under it.
         :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
         """
         if (await self._session.nc_version)["major"] < 36:
@@ -544,7 +546,7 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
         await self._session.ocs(
             "POST",
             f"{self._session.ae_url}/audit_log",
-            json={"operation": operation, "message": message, "parameters": parameters},
+            json={"operation": operation, "message": message, "parameters": parameters or {}},
         )
 
     async def users_list(self) -> list[str]:
