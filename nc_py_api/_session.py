@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from base64 import b64encode
 from dataclasses import dataclass
 from enum import IntEnum
+from http.cookiejar import DefaultCookiePolicy
 from json import loads
 from os import environ
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -527,6 +528,17 @@ class NcSessionAppBasic(ABC):
         return username
 
 
+class _NoResponseCookies(DefaultCookiePolicy):
+    """Cookie policy that keeps no cookie from Nextcloud.
+
+    AppAPI authenticates every request, and Nextcloud logs the user out when a request
+    brings back the session cookie of an earlier one.
+    """
+
+    def set_ok(self, cookie, request) -> bool:
+        return False
+
+
 class NcSessionApp(NcSessionAppBasic, NcSessionBasic):
     cfg: AppConfig
 
@@ -543,6 +555,7 @@ class NcSessionApp(NcSessionAppBasic, NcSessionBasic):
         )
 
         session.verify = self.cfg.options.nc_cert
+        session.cookies.set_policy(_NoResponseCookies())
         session.headers = {
             "AA-VERSION": self.cfg.aa_version,
             "EX-APP-ID": self.cfg.app_name,
@@ -574,6 +587,7 @@ class AsyncNcSessionApp(NcSessionAppBasic, AsyncNcSessionBasic):
             **session_kwargs,
         )
         session.verify = self.cfg.options.nc_cert
+        session.cookies.set_policy(_NoResponseCookies())
         session.headers = {
             "AA-VERSION": self.cfg.aa_version,
             "EX-APP-ID": self.cfg.app_name,

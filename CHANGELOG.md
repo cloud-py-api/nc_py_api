@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- `NextcloudApp` and `AsyncNextcloudApp` keep no cookies from Nextcloud, whose session cookie made Nextcloud log the user out before each further request.
+
 ## [0.31.0 - 2026-11-13]
 
 ### Added
