@@ -4,9 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `niquests` dependency upgraded to `>=3.19,<4`. #478
+
 ### Fixed
 
-- `NextcloudApp` and `AsyncNextcloudApp` keep no cookies from Nextcloud, whose session cookie made Nextcloud log the user out before each further request.
+- `NextcloudApp` and `AsyncNextcloudApp` keep no cookies from Nextcloud, whose session cookie logged the user out on the next request. #478
 
 ## [0.31.0 - 2026-11-13]
 

@@ -14,7 +14,11 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802 pylint: disable=invalid-name
         self.cookies_received.append(self.headers.get("Cookie"))
-        self.send_response(200)
+        if self.path == "/index.php/login":
+            self.send_response(303)
+            self.send_header("Location", "/status.php")
+        else:
+            self.send_response(200)
         self.send_header("Set-Cookie", "nc_session=abc; Path=/; HttpOnly")
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -37,13 +41,14 @@ def nextcloud(monkeypatch):
 
 def _assert_session_cookie_not_sent_back():
     # XDEBUG_SESSION may be set on purpose, only the cookie from Nextcloud must not come back
-    assert len(_Handler.cookies_received) == 2
-    assert not any("nc_session" in (cookie or "") for cookie in _Handler.cookies_received)
+    assert len(_Handler.cookies_received) == 3
+    for cookies in _Handler.cookies_received:
+        assert "nc_session" not in [c.split("=")[0].strip() for c in (cookies or "").split(";")]
 
 
 def test_session_cookie_is_not_sent_back(nextcloud):
     adapter = NextcloudApp()._session.adapter
-    adapter.get(f"{nextcloud}/status.php")
+    adapter.get(f"{nextcloud}/index.php/login")
     adapter.get(f"{nextcloud}/status.php")
     _assert_session_cookie_not_sent_back()
 
@@ -51,6 +56,6 @@ def test_session_cookie_is_not_sent_back(nextcloud):
 @pytest.mark.asyncio
 async def test_session_cookie_is_not_sent_back_async(nextcloud):
     adapter = AsyncNextcloudApp()._session.adapter
-    await adapter.get(f"{nextcloud}/status.php")
+    await adapter.get(f"{nextcloud}/index.php/login")
     await adapter.get(f"{nextcloud}/status.php")
     _assert_session_cookie_not_sent_back()
