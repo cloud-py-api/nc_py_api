@@ -157,16 +157,17 @@ def test_heartbeat_is_not_audited(client):
 
 def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
     test_client, audit_log = client
-    with mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic:
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
         for _ in range(3):
             assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
         assert test_client.get("/action").status_code == 401
         assert [c.args[2]["reason"] for c in audit_log.await_args_list] == ["invalid_secret", "missing_headers"]
 
-        monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
 
-        monotonic.return_value = 1000.0 + 2 * integration_fastapi.AUDIT_THROTTLE_SECONDS
+        clock.monotonic.return_value = 1000.0 + 2 * integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
     assert [c.args[2]["suppressed"] for c in audit_log.await_args_list] == [0, 0, 2, 0]
 
@@ -174,14 +175,18 @@ def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
 def test_failures_are_counted_again_when_the_audit_log_fails(client):
     test_client, audit_log = client
     audit_log.side_effect = RuntimeError("Nextcloud unreachable")
-    with mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic:
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
         assert test_client.get("/action").status_code == 401
         assert test_client.get("/action").status_code == 401
 
-        audit_log.side_effect = None
-        monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
         assert test_client.get("/action").status_code == 401
-    assert audit_log.await_args.args[2]["suppressed"] == 2
+
+        audit_log.side_effect = None
+        clock.monotonic.return_value = 1000.0 + 2 * integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 3
 
 
 async def test_failures_during_a_failed_audit_write_are_kept():
@@ -197,8 +202,9 @@ async def test_failures_during_a_failed_audit_write_are_kept():
         mock.patch.object(
             AsyncNextcloudApp, "audit_log", new_callable=mock.AsyncMock, side_effect=unreachable_nextcloud
         ) as audit_log,
-        mock.patch.object(integration_fastapi.time, "monotonic", return_value=1000.0) as monotonic,
+        mock.patch.object(integration_fastapi, "time") as clock,
     ):
+        clock.monotonic.return_value = 1000.0
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as c:
             first = asyncio.create_task(c.get("/action"))
             while not audit_log.await_count:
@@ -209,7 +215,7 @@ async def test_failures_during_a_failed_audit_write_are_kept():
             assert (await first).status_code == 401
 
             audit_log.side_effect = None
-            monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+            clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
             assert (await c.get("/action")).status_code == 401
     assert audit_log.await_args.args[2]["suppressed"] == 3
 
