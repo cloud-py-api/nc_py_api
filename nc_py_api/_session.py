@@ -19,6 +19,7 @@ from starlette.requests import HTTPConnection
 
 from . import options
 from ._exceptions import (
+    AppAPIAuthError,
     NextcloudException,
     NextcloudExceptionNotFound,
     NextcloudExceptionNotModified,
@@ -516,14 +517,14 @@ class NcSessionAppBasic(ABC):
 
         empty_headers = [k for k, v in headers.items() if not v]
         if empty_headers:
-            raise ValueError(f"Missing required headers:{empty_headers}")
+            raise AppAPIAuthError("missing_headers", f"Missing required headers:{empty_headers}")
 
         if headers["EX-APP-ID"] != self.cfg.app_name:
-            raise ValueError(f"Invalid EX-APP-ID:{headers['EX-APP-ID']} != {self.cfg.app_name}")
+            raise AppAPIAuthError("wrong_app_id", f"Invalid EX-APP-ID:{headers['EX-APP-ID']} != {self.cfg.app_name}")
 
         username, app_secret = get_username_secret_from_headers(headers)
         if app_secret != self.cfg.app_secret:
-            raise ValueError(f"Invalid App secret:{app_secret} != {self.cfg.app_secret}")
+            raise AppAPIAuthError("invalid_secret", "Invalid App secret", username)
         return username
 
 

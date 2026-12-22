@@ -4,12 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `NextcloudApp.audit_log()` and `AsyncNextcloudApp.audit_log()` write an entry to the admin audit log of Nextcloud 36 and newer. #475
+- `AppAPIAuthMiddleware` writes failed AppAPI authentication to the admin audit log, at most once per reason a minute. #475
+
 ### Changed
 
+- A failed AppAPI authentication raises `AppAPIAuthError`, and its message no longer contains the app secret. #475
 - `niquests` dependency upgraded to `>=3.19,<4`. #478
 
 ### Fixed
 
+- An `AUTHORIZATION-APP-API` header that cannot be decoded fails with 401 instead of 500 in `nc_app` and `anc_app` without `AppAPIAuthMiddleware`. #475
 - `NextcloudApp` and `AsyncNextcloudApp` keep no cookies from Nextcloud, whose session cookie logged the user out on the next request. #478
 
 ## [0.31.0 - 2026-11-13]
