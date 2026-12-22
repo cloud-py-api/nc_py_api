@@ -10,7 +10,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from nc_py_api import AsyncNextcloudApp, NextcloudApp
+from nc_py_api import AsyncNextcloudApp, NextcloudApp, NextcloudException
 from nc_py_api.ex_app import AppAPIAuthMiddleware, anc_app, integration_fastapi
 
 ENV = {
@@ -216,8 +216,9 @@ async def test_failures_during_an_audit_write_are_kept(error, suppressed):
         clock.monotonic.return_value = 1000.0
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as c:
             first = asyncio.create_task(c.get("/action"))
-            while not audit_log.await_count:
-                await asyncio.sleep(0)
+            async with asyncio.timeout(5):
+                while not audit_log.await_count:
+                    await asyncio.sleep(0)
             for _ in range(2):
                 assert (await c.get("/action")).status_code == 401
             assert audit_log.await_count == 1
@@ -241,6 +242,19 @@ async def test_401_is_sent_before_the_audit_log_is_written(client):
     scope = {"type": "http", "method": "GET", "path": "/action", "query_string": b"", "headers": []}
     await test_client.app(scope, None, send)
     assert events == ["http.response.start", "http.response.body", "audit_log"]
+
+
+async def test_client_that_never_reads_does_not_hold_back_the_audit_log(client):
+    test_client, audit_log = client
+    written = asyncio.Event()
+    audit_log.side_effect = lambda *_args: written.set()
+
+    async def send(_message):
+        await written.wait()
+
+    scope = {"type": "http", "method": "GET", "path": "/action", "query_string": b"", "headers": []}
+    async with asyncio.timeout(5):
+        await test_client.app(scope, None, send)
 
 
 async def test_failure_is_audited_when_the_401_cannot_be_sent(client):
@@ -288,12 +302,31 @@ def test_failures_are_counted_again_when_the_audit_log_hangs(client, monkeypatch
     assert audit_log.await_args.args[2]["suppressed"] == 1
 
 
+def test_audit_log_is_paused_when_nextcloud_rejects_the_ex_app(client):
+    test_client, audit_log = client
+    audit_log.side_effect = NextcloudException(401)
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
+        assert test_client.get("/action").status_code == 401
+
+        audit_log.side_effect = None
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action").status_code == 401
+        assert test_client.get("/action", headers=_headers(secret="wrong_secret")).status_code == 401
+        assert audit_log.await_count == 1
+
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_REJECTED_PAUSE_SECONDS
+        assert test_client.get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 2
+
+
 def test_client_values_are_truncated(client):
     test_client, audit_log = client
     long = "x" * 1000
-    test_client.get(f"/{long}", headers=_headers(user=long, secret="wrong_secret"))
+    TestClient(test_client.app, client=(long, 1)).get(f"/{long}", headers=_headers(user=long, secret="wrong_secret"))
     parameters = audit_log.await_args.args[2]
     assert parameters["userId"] == long[: integration_fastapi.AUDIT_VALUE_MAX_LENGTH]
+    assert len(parameters["remoteAddress"]) == integration_fastapi.AUDIT_VALUE_MAX_LENGTH
     assert len(parameters["path"]) == integration_fastapi.AUDIT_VALUE_MAX_LENGTH
 
 

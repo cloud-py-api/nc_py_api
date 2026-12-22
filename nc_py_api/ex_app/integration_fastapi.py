@@ -41,6 +41,8 @@ AUDIT_THROTTLE_SECONDS = 60
 """Minimum time between two audit log entries for the same reason of failed AppAPI authentication."""
 AUDIT_TIMEOUT_SECONDS = 8
 """Timeout for writing an audit log entry, below the 10 seconds that Docker gives a container to stop."""
+AUDIT_REJECTED_PAUSE_SECONDS = 3600
+"""Pause after Nextcloud rejects this ExApp with 401, as it can block the address of the ExApp after repeated tries."""
 AUDIT_VALUE_MAX_LENGTH = 256
 """Length the values that the unauthenticated client sends are cut to in the audit log entry."""
 
@@ -427,6 +429,7 @@ class AppAPIAuthMiddleware:
     _disable_for: list[str]
     _last_audit: dict[str, float]
     _suppressed: dict[str, int]
+    _audit_paused_until: float
 
     def __init__(
         self,
@@ -438,6 +441,7 @@ class AppAPIAuthMiddleware:
         self._disable_for = [i for i in disable_for if i != "heartbeat"] + ["heartbeat"]
         self._last_audit = {}
         self._suppressed = {}
+        self._audit_paused_until = 0.0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Method that will be called by Starlette for each event."""
@@ -448,19 +452,23 @@ class AppAPIAuthMiddleware:
         conn = HTTPConnection(scope)
         url_path = conn.url.path.lstrip("/")
         if not any(fnmatch.fnmatch(url_path, i) for i in self._disable_for):
-            nc = AsyncNextcloudApp()
             try:
-                scope["username"] = nc._session.sign_check(conn)  # noqa pylint: disable=protected-access
+                scope["username"] = AsyncNextcloudApp()._session.sign_check(  # noqa pylint: disable=protected-access
+                    conn
+                )
             except AppAPIAuthError as e:
                 print(e)
                 # Counted first and taken off once it is in the audit log, so that no error can lose it
                 self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
                 audit = None
                 now = time.monotonic()
-                if now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS:
+                if (
+                    now >= self._audit_paused_until
+                    and now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS
+                ):
                     self._last_audit[e.reason] = now
                     # Runs beside the 401, so that neither Nextcloud nor the client can hold back the other
-                    audit = asyncio.create_task(self._audit(nc, conn, e))
+                    audit = asyncio.create_task(self._audit(conn, e))
                 try:
                     response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
                     await response(scope, receive, send)
@@ -471,9 +479,15 @@ class AppAPIAuthMiddleware:
 
         await self.app(scope, receive, send)
 
-    async def _audit(self, nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError) -> None:
+    async def _audit(self, conn: HTTPConnection, error: AppAPIAuthError) -> None:
         count = self._suppressed[error.reason]
-        if await _audit_auth_failure(nc, conn, error, count - 1):
+        try:
+            await _audit_auth_failure(conn, error, count - 1)
+        except Exception as e:  # noqa pylint: disable=broad-exception-caught
+            print(f"Failed to write to the audit log: {type(e).__name__} {e}")
+            if getattr(e, "status_code", None) == status.HTTP_401_UNAUTHORIZED:
+                self._audit_paused_until = time.monotonic() + AUDIT_REJECTED_PAUSE_SECONDS
+        else:
             self._suppressed[error.reason] -= count
 
     @staticmethod
@@ -481,25 +495,19 @@ class AppAPIAuthMiddleware:
         return PlainTextResponse(content, status_code=status_code)
 
 
-async def _audit_auth_failure(
-    nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError, suppressed: int
-) -> bool:
-    """Returns False if the request to the audit log failed or timed out."""
-    try:
-        async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
-            await nc.audit_log(
-                f"{nc.app_cfg.app_name}.app_api_auth.failed",
-                "Failed AppAPI authentication of a request: {reason}",
-                {
-                    "reason": error.reason,
-                    # Sent by the unauthenticated client, so cut to a sane length
-                    "userId": error.user_id[:AUDIT_VALUE_MAX_LENGTH],
-                    "remoteAddress": conn.client.host if conn.client else "",
-                    "path": conn.url.path[:AUDIT_VALUE_MAX_LENGTH],
-                    # Failures with this reason skipped by the throttle since the previous entry
-                    "suppressed": suppressed,
-                },
-            )
-    except Exception:  # noqa pylint: disable=broad-exception-caught
-        return False
-    return True
+async def _audit_auth_failure(conn: HTTPConnection, error: AppAPIAuthError, suppressed: int) -> None:
+    nc = AsyncNextcloudApp()
+    async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
+        await nc.audit_log(
+            f"{nc.app_cfg.app_name}.app_api_auth.failed",
+            "Failed AppAPI authentication of a request: {reason}",
+            {
+                "reason": error.reason,
+                # Sent by the unauthenticated client, so cut to a sane length
+                "userId": error.user_id[:AUDIT_VALUE_MAX_LENGTH],
+                "remoteAddress": conn.client.host[:AUDIT_VALUE_MAX_LENGTH] if conn.client else "",
+                "path": conn.url.path[:AUDIT_VALUE_MAX_LENGTH],
+                # Failures with this reason skipped by the throttle since the previous entry
+                "suppressed": suppressed,
+            },
+        )
