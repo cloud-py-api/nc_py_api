@@ -375,14 +375,15 @@ class NextcloudApp(_NextcloudBasic):
         :param operation: Stable identifier of the action of at most 128 characters in the form
             ``<app_id>.entity.action``, starting with the ID of this ExApp, with an entity and an action of
             lowercase letters, digits and ``_`` that start with a letter, e.g. ``my_app.item.created``.
-        :param message: Message that Nextcloud writes after ``ExApp <app_id>: ``. A ``{name}`` of ASCII letters,
-            digits, ``_``, ``.`` and ``-`` is replaced by the value of the parameter ``name``, or by the ID of the
-            ExApp for ``{appId}``, and is an error without such a parameter. At most 4096 characters, also after the
-            placeholders are filled.
+        :param message: Non-empty message that Nextcloud writes after ``ExApp <app_id>: ``. A ``{name}`` of ASCII
+            letters, digits, ``_``, ``.`` and ``-`` is replaced by the value of the parameter ``name``, or by the ID
+            of the ExApp for ``{appId}``, and is an error without such a parameter. At most 4096 characters, also
+            after the placeholders are filled.
         :param parameters: At most 32 values for the placeholders of the message and more context, with names of at
             most 128 characters and strings of at most 4096 characters. Values other than strings are written to the
             message as JSON. ``appId`` is reserved: the ID of the ExApp is added under it.
-        :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
+        :raises NextcloudException: with status 400 if the operation, message or parameters break these rules,
+            with status 401 while this ExApp is disabled.
         """
         if self._session.nc_version["major"] < 36:
             return
@@ -538,14 +539,15 @@ class AsyncNextcloudApp(_AsyncNextcloudBasic):
         :param operation: Stable identifier of the action of at most 128 characters in the form
             ``<app_id>.entity.action``, starting with the ID of this ExApp, with an entity and an action of
             lowercase letters, digits and ``_`` that start with a letter, e.g. ``my_app.item.created``.
-        :param message: Message that Nextcloud writes after ``ExApp <app_id>: ``. A ``{name}`` of ASCII letters,
-            digits, ``_``, ``.`` and ``-`` is replaced by the value of the parameter ``name``, or by the ID of the
-            ExApp for ``{appId}``, and is an error without such a parameter. At most 4096 characters, also after the
-            placeholders are filled.
+        :param message: Non-empty message that Nextcloud writes after ``ExApp <app_id>: ``. A ``{name}`` of ASCII
+            letters, digits, ``_``, ``.`` and ``-`` is replaced by the value of the parameter ``name``, or by the ID
+            of the ExApp for ``{appId}``, and is an error without such a parameter. At most 4096 characters, also
+            after the placeholders are filled.
         :param parameters: At most 32 values for the placeholders of the message and more context, with names of at
             most 128 characters and strings of at most 4096 characters. Values other than strings are written to the
             message as JSON. ``appId`` is reserved: the ID of the ExApp is added under it.
-        :raises NextcloudException: with status 400 if the operation, message or parameters break these rules.
+        :raises NextcloudException: with status 400 if the operation, message or parameters break these rules,
+            with status 401 while this ExApp is disabled.
         """
         if (await self._session.nc_version)["major"] < 36:
             return
