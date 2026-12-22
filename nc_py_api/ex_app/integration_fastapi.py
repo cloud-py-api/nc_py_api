@@ -42,7 +42,7 @@ AUDIT_THROTTLE_SECONDS = 60
 AUDIT_TIMEOUT_SECONDS = 8
 """Timeout for writing an audit log entry, below the 10 seconds that Docker gives a container to stop."""
 AUDIT_REJECTED_PAUSE_SECONDS = 3600
-"""Pause after Nextcloud rejects this ExApp with 401, as it can block the address of the ExApp after repeated tries."""
+"""Pause after Nextcloud rejects this ExApp or is too old, as each try with a wrong secret counts as a failed login."""
 AUDIT_VALUE_MAX_LENGTH = 256
 """Length the values that the unauthenticated client sends are cut to in the audit log entry."""
 
@@ -456,6 +456,8 @@ class AppAPIAuthMiddleware:
                 scope["username"] = AsyncNextcloudApp()._session.sign_check(  # noqa pylint: disable=protected-access
                     conn
                 )
+                # Nextcloud signs with the secret it accepts, and does so when it enables this ExApp
+                self._audit_paused_until = 0.0
             except AppAPIAuthError as e:
                 print(e)
                 # Counted first and taken off once it is in the audit log, so that no error can lose it
@@ -482,22 +484,26 @@ class AppAPIAuthMiddleware:
     async def _audit(self, conn: HTTPConnection, error: AppAPIAuthError) -> None:
         count = self._suppressed[error.reason]
         try:
-            await _audit_auth_failure(conn, error, count - 1)
+            pause = not await _audit_auth_failure(conn, error, count - 1)
+            if not pause:
+                self._suppressed[error.reason] -= count
         except Exception as e:  # noqa pylint: disable=broad-exception-caught
             print(f"Failed to write to the audit log: {type(e).__name__} {e}")
-            if getattr(e, "status_code", None) == status.HTTP_401_UNAUTHORIZED:
-                self._audit_paused_until = time.monotonic() + AUDIT_REJECTED_PAUSE_SECONDS
-        else:
-            self._suppressed[error.reason] -= count
+            pause = getattr(e, "status_code", None) == status.HTTP_401_UNAUTHORIZED
+        if pause:
+            self._audit_paused_until = time.monotonic() + AUDIT_REJECTED_PAUSE_SECONDS
 
     @staticmethod
     def _on_error(status_code: int = 400, content: str = "") -> PlainTextResponse:
         return PlainTextResponse(content, status_code=status_code)
 
 
-async def _audit_auth_failure(conn: HTTPConnection, error: AppAPIAuthError, suppressed: int) -> None:
+async def _audit_auth_failure(conn: HTTPConnection, error: AppAPIAuthError, suppressed: int) -> bool:
+    """Returns False if Nextcloud is older than 36, which has no audit log endpoint."""
     nc = AsyncNextcloudApp()
     async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
+        if (await nc.srv_version)["major"] < 36:
+            return False
         await nc.audit_log(
             f"{nc.app_cfg.app_name}.app_api_auth.failed",
             "Failed AppAPI authentication of a request: {reason}",
@@ -511,3 +517,4 @@ async def _audit_auth_failure(conn: HTTPConnection, error: AppAPIAuthError, supp
                 "suppressed": suppressed,
             },
         )
+    return True

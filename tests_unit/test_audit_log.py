@@ -28,10 +28,18 @@ NOT_UTF8 = b64encode(b"\xff\xfe:s").decode()
 def _env(monkeypatch):
     for k, v in ENV.items():
         monkeypatch.setenv(k, v)
+    _set_version(monkeypatch, 36)
 
 
 def _version(major: int) -> dict:
     return {"major": major, "minor": 0, "micro": 0, "string": f"{major}.0.0", "extended_support": False}
+
+
+def _set_version(monkeypatch, major: int) -> None:
+    async def srv_version(_self):
+        return _version(major)
+
+    monkeypatch.setattr(AsyncNextcloudApp, "srv_version", property(srv_version))
 
 
 def _headers(app_id: str = "test_app", secret: str = "right_secret", user: str = "admin") -> dict[str, str]:
@@ -181,7 +189,7 @@ def test_failed_authentication_is_audited_once_per_reason_a_minute(client):
 
 def test_failures_are_counted_again_when_the_audit_log_fails(client):
     test_client, audit_log = client
-    audit_log.side_effect = RuntimeError("Nextcloud unreachable")
+    audit_log.side_effect = NextcloudException(503)
     with mock.patch.object(integration_fastapi, "time") as clock:
         clock.monotonic.return_value = 1000.0
         assert test_client.get("/action").status_code == 401
@@ -318,6 +326,37 @@ def test_audit_log_is_paused_when_nextcloud_rejects_the_ex_app(client):
         clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_REJECTED_PAUSE_SECONDS
         assert test_client.get("/action").status_code == 401
     assert audit_log.await_args.args[2]["suppressed"] == 2
+
+
+def test_audit_log_is_paused_when_nextcloud_is_too_old(client, monkeypatch):
+    test_client, audit_log = client
+    _set_version(monkeypatch, 35)
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
+        assert test_client.get("/action").status_code == 401
+
+        _set_version(monkeypatch, 36)
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action").status_code == 401
+        audit_log.assert_not_awaited()
+
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_REJECTED_PAUSE_SECONDS
+        assert test_client.get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 2
+
+
+def test_signed_request_ends_the_pause_of_the_audit_log(client):
+    test_client, audit_log = client
+    audit_log.side_effect = NextcloudException(401)
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
+        assert test_client.get("/action").status_code == 401
+
+        audit_log.side_effect = None
+        assert test_client.get("/action", headers=_headers()).status_code == 200
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 1
 
 
 def test_client_values_are_truncated(client):
