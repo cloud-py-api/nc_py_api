@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from nc_py_api import AsyncNextcloudApp, NextcloudApp
+from nc_py_api import AsyncNextcloudApp, NextcloudApp, options
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -61,3 +61,11 @@ async def test_session_cookie_is_not_sent_back_async(nextcloud):
         await adapter.get(f"{nextcloud}/index.php/login")
         await adapter.get(f"{nextcloud}/status.php")
     _assert_session_cookie_not_sent_back()
+
+
+def test_xdebug_cookie_is_still_sent(nextcloud, monkeypatch):
+    monkeypatch.setattr(options, "XDEBUG_SESSION", "dbg")
+    session = NextcloudApp()._session
+    for adapter in (session.adapter, session.adapter_dav):
+        adapter.get(f"{nextcloud}/status.php")
+    assert _Handler.cookies_received == ["XDEBUG_SESSION=dbg"] * 2
