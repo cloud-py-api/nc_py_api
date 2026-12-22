@@ -2,6 +2,7 @@
 
 from . import ex_app, options
 from ._exceptions import (
+    AppAPIAuthError,
     ModelFetchError,
     NextcloudException,
     NextcloudExceptionNotFound,

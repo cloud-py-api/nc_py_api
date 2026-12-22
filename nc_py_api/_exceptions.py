@@ -51,6 +51,20 @@ class NextcloudMissingCapabilities(NextcloudException):
         super().__init__(412, reason=reason, info=info, response=response)
 
 
+class AppAPIAuthError(ValueError):
+    """A request to the ExApp failed the AppAPI authentication."""
+
+    reason: str
+    """``missing_headers``, ``wrong_app_id`` or ``invalid_secret``"""
+    user_id: str
+    """User the request claims to act for, empty when not known"""
+
+    def __init__(self, reason: str, message: str, user_id: str = ""):
+        super().__init__(message)
+        self.reason = reason
+        self.user_id = user_id
+
+
 def check_error(response: AsyncResponse | Response, info: str = ""):
     """Checks HTTP code from Nextcloud, and raises exception in case of error.
 

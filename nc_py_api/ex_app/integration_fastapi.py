@@ -30,12 +30,21 @@ from filelock import Timeout as FileLockTimeout
 from starlette.requests import HTTPConnection, Request
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .._exceptions import ModelFetchError
+from .._exceptions import AppAPIAuthError, ModelFetchError
 from .._misc import get_username_secret_from_headers
 from ..nextcloud import AsyncNextcloudApp, NextcloudApp
 from ..talk_bot import TalkBotMessage
 from .defs import LogLvl
 from .misc import persistent_storage
+
+AUDIT_THROTTLE_SECONDS = 60
+"""Minimum time between two audit log entries for the same reason of failed AppAPI authentication."""
+AUDIT_TIMEOUT_SECONDS = 8
+"""Timeout for writing an audit log entry, below the 10 seconds that Docker gives a container to stop."""
+AUDIT_REJECTED_PAUSE_SECONDS = 3600
+"""Pause after Nextcloud rejects this ExApp or is too old, as each try with a wrong secret counts as a failed login."""
+AUDIT_VALUE_MAX_LENGTH = 256
+"""Length the values that the unauthenticated client sends are cut to in the audit log entry."""
 
 MODEL_FETCH_RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 """Statuses for which downloading a model file is retried; model hosters answer ``429`` when rate-limiting."""
@@ -409,9 +418,18 @@ def _request_sign_check(request: HTTPConnection, nextcloud_app: NextcloudApp | A
 
 
 class AppAPIAuthMiddleware:
-    """Pure ASGI AppAPIAuth Middleware."""
+    """Pure ASGI AppAPIAuth Middleware.
+
+    Requests that fail the authentication are written to the admin audit log of Nextcloud
+    as ``<app_id>.app_api_auth.failed``, with Nextcloud 36 or newer, at most one entry per reason a minute
+    in each process, so that unauthenticated requests cannot fill the audit log. Each entry carries in
+    ``suppressed`` the number of failures with the same reason that are not in the log since the previous one.
+    """
 
     _disable_for: list[str]
+    _last_audit: dict[str, float]
+    _suppressed: dict[str, int]
+    _audit_paused_until: float
 
     def __init__(
         self,
@@ -421,6 +439,9 @@ class AppAPIAuthMiddleware:
         self.app = app
         disable_for = [] if disable_for is None else [i.lstrip("/") for i in disable_for]
         self._disable_for = [i for i in disable_for if i != "heartbeat"] + ["heartbeat"]
+        self._last_audit = {}
+        self._suppressed = {}
+        self._audit_paused_until = 0.0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Method that will be called by Starlette for each event."""
@@ -432,14 +453,68 @@ class AppAPIAuthMiddleware:
         url_path = conn.url.path.lstrip("/")
         if not any(fnmatch.fnmatch(url_path, i) for i in self._disable_for):
             try:
-                scope["username"] = _request_sign_check(conn, AsyncNextcloudApp())
-            except HTTPException as exc:
-                response = self._on_error(exc.status_code, exc.detail)
-                await response(scope, receive, send)
+                scope["username"] = AsyncNextcloudApp()._session.sign_check(  # noqa pylint: disable=protected-access
+                    conn
+                )
+                # Nextcloud signs with the secret it accepts, and does so when it enables this ExApp
+                self._audit_paused_until = 0.0
+            except AppAPIAuthError as e:
+                print(e)
+                # Counted first and taken off once it is in the audit log, so that no error can lose it
+                self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
+                audit = None
+                now = time.monotonic()
+                if (
+                    now >= self._audit_paused_until
+                    and now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS
+                ):
+                    self._last_audit[e.reason] = now
+                    # Runs beside the 401, so that neither Nextcloud nor the client can hold back the other
+                    audit = asyncio.create_task(self._audit(conn, e))
+                try:
+                    response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
+                    await response(scope, receive, send)
+                finally:
+                    if audit:
+                        await audit
                 return
 
         await self.app(scope, receive, send)
 
+    async def _audit(self, conn: HTTPConnection, error: AppAPIAuthError) -> None:
+        count = self._suppressed[error.reason]
+        try:
+            pause = not await _audit_auth_failure(conn, error, count - 1)
+            if not pause:
+                self._suppressed[error.reason] -= count
+        except Exception as e:  # noqa pylint: disable=broad-exception-caught
+            print(f"Failed to write to the audit log: {type(e).__name__} {e}")
+            pause = getattr(e, "status_code", None) == status.HTTP_401_UNAUTHORIZED
+        if pause:
+            self._audit_paused_until = time.monotonic() + AUDIT_REJECTED_PAUSE_SECONDS
+
     @staticmethod
     def _on_error(status_code: int = 400, content: str = "") -> PlainTextResponse:
         return PlainTextResponse(content, status_code=status_code)
+
+
+async def _audit_auth_failure(conn: HTTPConnection, error: AppAPIAuthError, suppressed: int) -> bool:
+    """Returns False if Nextcloud is older than 36, which has no audit log endpoint."""
+    nc = AsyncNextcloudApp()
+    async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
+        if (await nc.srv_version)["major"] < 36:
+            return False
+        await nc.audit_log(
+            f"{nc.app_cfg.app_name}.app_api_auth.failed",
+            "Failed AppAPI authentication of a request: {reason}",
+            {
+                "reason": error.reason,
+                # Sent by the unauthenticated client, so cut to a sane length
+                "userId": error.user_id[:AUDIT_VALUE_MAX_LENGTH],
+                "remoteAddress": conn.client.host[:AUDIT_VALUE_MAX_LENGTH] if conn.client else "",
+                "path": conn.url.path[:AUDIT_VALUE_MAX_LENGTH],
+                # Failures with this reason skipped by the throttle since the previous entry
+                "suppressed": suppressed,
+            },
+        )
+    return True
