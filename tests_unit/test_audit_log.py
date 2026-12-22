@@ -135,6 +135,13 @@ def test_failed_authentication_is_audited(client, capsys, headers, reason, user_
     assert "right_secret" not in printed
 
 
+def test_failed_authentication_behind_harp_is_audited(client):
+    test_client, audit_log = client
+    # HaRP reaches the ExApp through a Unix socket, which has no client address
+    assert TestClient(test_client.app, client=None).get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["remoteAddress"] == ""
+
+
 def test_successful_authentication_is_not_audited(client):
     test_client, audit_log = client
     response = test_client.get("/action", headers=_headers())
@@ -189,18 +196,20 @@ def test_failures_are_counted_again_when_the_audit_log_fails(client):
     assert audit_log.await_args.args[2]["suppressed"] == 3
 
 
-async def test_failures_during_a_failed_audit_write_are_kept():
+@pytest.mark.parametrize(("error", "suppressed"), [(RuntimeError("Nextcloud unreachable"), 3), (None, 2)])
+async def test_failures_during_an_audit_write_are_kept(error, suppressed):
     app = FastAPI()
     app.add_middleware(AppAPIAuthMiddleware)
     nextcloud_back = asyncio.Event()
 
-    async def unreachable_nextcloud(*_args):
+    async def slow_nextcloud(*_args):
         await nextcloud_back.wait()
-        raise RuntimeError("Nextcloud unreachable")
+        if error:
+            raise error
 
     with (
         mock.patch.object(
-            AsyncNextcloudApp, "audit_log", new_callable=mock.AsyncMock, side_effect=unreachable_nextcloud
+            AsyncNextcloudApp, "audit_log", new_callable=mock.AsyncMock, side_effect=slow_nextcloud
         ) as audit_log,
         mock.patch.object(integration_fastapi, "time") as clock,
     ):
@@ -211,26 +220,72 @@ async def test_failures_during_a_failed_audit_write_are_kept():
                 await asyncio.sleep(0)
             for _ in range(2):
                 assert (await c.get("/action")).status_code == 401
+            assert audit_log.await_count == 1
             nextcloud_back.set()
             assert (await first).status_code == 401
 
             audit_log.side_effect = None
             clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
             assert (await c.get("/action")).status_code == 401
-    assert audit_log.await_args.args[2]["suppressed"] == 3
+    assert audit_log.await_args.args[2]["suppressed"] == suppressed
 
 
-def test_slow_audit_log_does_not_hold_back_the_401(client, monkeypatch):
+async def test_401_is_sent_before_the_audit_log_is_written(client):
+    test_client, audit_log = client
+    events = []
+    audit_log.side_effect = lambda *_args: events.append("audit_log")
+
+    async def send(message):
+        events.append(message["type"])
+
+    scope = {"type": "http", "method": "GET", "path": "/action", "query_string": b"", "headers": []}
+    await test_client.app(scope, None, send)
+    assert events == ["http.response.start", "http.response.body", "audit_log"]
+
+
+async def test_failure_is_audited_when_the_401_cannot_be_sent(client):
+    test_client, audit_log = client
+    scope = {"type": "http", "method": "GET", "path": "/action", "query_string": b"", "headers": []}
+    with pytest.raises(OSError, match="client is gone"):
+        await test_client.app(scope, None, mock.AsyncMock(side_effect=OSError("client is gone")))
+    audit_log.assert_awaited_once()
+
+
+async def test_failure_is_counted_when_the_audit_log_is_cancelled(client):
+    test_client, audit_log = client
+    scope = {"type": "http", "method": "GET", "path": "/action", "query_string": b"", "headers": []}
+
+    async def hanging_nextcloud(*_args):
+        await asyncio.sleep(5)
+
+    audit_log.side_effect = hanging_nextcloud
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.05):
+                await test_client.app(scope, None, mock.AsyncMock())
+        audit_log.side_effect = None
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        await test_client.app(scope, None, mock.AsyncMock())
+    assert audit_log.await_args.args[2]["suppressed"] == 1
+
+
+def test_failures_are_counted_again_when_the_audit_log_hangs(client, monkeypatch):
     test_client, audit_log = client
     monkeypatch.setattr(integration_fastapi, "AUDIT_TIMEOUT_SECONDS", 0.05)
 
-    async def unreachable_nextcloud(*_args):
-        await asyncio.sleep(30)
+    async def hanging_nextcloud(*_args):
+        await asyncio.sleep(5)
 
-    audit_log.side_effect = unreachable_nextcloud
-    response = test_client.get("/action", headers=_headers(secret="wrong_secret"))
-    assert response.status_code == 401
-    assert response.elapsed.total_seconds() < 5
+    audit_log.side_effect = hanging_nextcloud
+    with mock.patch.object(integration_fastapi, "time") as clock:
+        clock.monotonic.return_value = 1000.0
+        assert test_client.get("/action").status_code == 401
+
+        audit_log.side_effect = None
+        clock.monotonic.return_value = 1000.0 + integration_fastapi.AUDIT_THROTTLE_SECONDS
+        assert test_client.get("/action").status_code == 401
+    assert audit_log.await_args.args[2]["suppressed"] == 1
 
 
 def test_client_values_are_truncated(client):

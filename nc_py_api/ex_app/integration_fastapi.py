@@ -39,8 +39,8 @@ from .misc import persistent_storage
 
 AUDIT_THROTTLE_SECONDS = 60
 """Minimum time between two audit log entries for the same reason of failed AppAPI authentication."""
-AUDIT_TIMEOUT_SECONDS = 3
-"""Timeout for an audit log request to succeed, done sync-ly in an unauthenticated request window."""
+AUDIT_TIMEOUT_SECONDS = 8
+"""Timeout for writing an audit log entry, below the 10 seconds that Docker gives a container to stop."""
 AUDIT_VALUE_MAX_LENGTH = 256
 """Length the values that the unauthenticated client sends are cut to in the audit log entry."""
 
@@ -453,19 +453,28 @@ class AppAPIAuthMiddleware:
                 scope["username"] = nc._session.sign_check(conn)  # noqa pylint: disable=protected-access
             except AppAPIAuthError as e:
                 print(e)
+                # Counted first and taken off once it is in the audit log, so that no error can lose it
+                self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
+                audit = None
                 now = time.monotonic()
                 if now - self._last_audit.get(e.reason, -AUDIT_THROTTLE_SECONDS) >= AUDIT_THROTTLE_SECONDS:
                     self._last_audit[e.reason] = now
-                    suppressed = self._suppressed.pop(e.reason, 0)
-                    if not await _audit_auth_failure(nc, conn, e, suppressed):
-                        self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + suppressed + 1
-                else:
-                    self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
-                response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
-                await response(scope, receive, send)
+                    # Runs beside the 401, so that neither Nextcloud nor the client can hold back the other
+                    audit = asyncio.create_task(self._audit(nc, conn, e))
+                try:
+                    response = self._on_error(status.HTTP_401_UNAUTHORIZED, "Unauthorized")
+                    await response(scope, receive, send)
+                finally:
+                    if audit:
+                        await audit
                 return
 
         await self.app(scope, receive, send)
+
+    async def _audit(self, nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError) -> None:
+        count = self._suppressed[error.reason]
+        if await _audit_auth_failure(nc, conn, error, count - 1):
+            self._suppressed[error.reason] -= count
 
     @staticmethod
     def _on_error(status_code: int = 400, content: str = "") -> PlainTextResponse:
@@ -476,7 +485,6 @@ async def _audit_auth_failure(
     nc: AsyncNextcloudApp, conn: HTTPConnection, error: AppAPIAuthError, suppressed: int
 ) -> bool:
     """Returns False if the request to the audit log failed or timed out."""
-    # Bounded, so that a slow or unreachable Nextcloud does not hold back the 401
     try:
         async with asyncio.timeout(AUDIT_TIMEOUT_SECONDS):
             await nc.audit_log(
