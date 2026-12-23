@@ -67,7 +67,7 @@ jobs:
 
     steps:
       - name: Set up php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.2'
           extensions: bz2, ctype, curl, dom, fileinfo, gd, iconv, intl, json, libxml, mbstring, \
@@ -191,7 +191,7 @@ jobs:
 
     steps:
       - name: Set up php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           extensions: mbstring, fileinfo, intl, pdo_mysql, zip, gd, curl
@@ -399,7 +399,7 @@ jobs:
 
     steps:
       - name: Set up php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: ${{ matrix.php }}
           extensions: mbstring, fileinfo, intl, pdo_mysql, zip, gd
@@ -581,7 +581,7 @@ jobs:
 
     steps:
       - name: Set up php
-        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.2'
           extensions: mbstring, fileinfo, intl, sqlite, pdo_sqlite, zip, gd, curl
