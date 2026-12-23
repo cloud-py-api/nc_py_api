@@ -540,6 +540,8 @@ class NcSessionApp(NcSessionAppBasic, NcSessionBasic):
         session = Session(
             keepalive_delay=self.limits.keepalive_expiry,
             pool_maxsize=self.limits.max_connections,
+            # AppAPI authenticates every request, and Nextcloud logs the user out when one brings back its cookie
+            allow_incoming_cookies=False,
             **session_kwargs,
         )
 
@@ -572,6 +574,8 @@ class AsyncNcSessionApp(NcSessionAppBasic, AsyncNcSessionBasic):
         session = AsyncSession(
             keepalive_delay=self.limits.keepalive_expiry,
             pool_maxsize=self.limits.max_connections,
+            # AppAPI authenticates every request, and Nextcloud logs the user out when one brings back its cookie
+            allow_incoming_cookies=False,
             **session_kwargs,
         )
         session.verify = self.cfg.options.nc_cert
