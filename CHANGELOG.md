@@ -13,6 +13,7 @@ All notable changes to this project will be documented in this file.
 
 - A failed AppAPI authentication raises `AppAPIAuthError`, and its message no longer contains the app secret. #475
 - `niquests` dependency upgraded to `>=3.19,<4`. #478
+- `starlette` dependency upgraded to `>=1.9`. #479
 
 ### Fixed
 
