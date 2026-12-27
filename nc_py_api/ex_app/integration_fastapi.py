@@ -6,6 +6,7 @@ import contextlib
 import fnmatch
 import hashlib
 import json
+import logging
 import os
 import time
 import typing
@@ -36,6 +37,8 @@ from ..nextcloud import AsyncNextcloudApp, NextcloudApp
 from ..talk_bot import TalkBotMessage
 from .defs import LogLvl
 from .misc import persistent_storage
+
+LOGGER = logging.getLogger(__name__)
 
 AUDIT_THROTTLE_SECONDS = 60
 """Minimum time between two audit log entries for the same reason of failed AppAPI authentication."""
@@ -413,7 +416,7 @@ def _request_sign_check(request: HTTPConnection, nextcloud_app: NextcloudApp | A
     try:
         return nextcloud_app._session.sign_check(request)  # noqa pylint: disable=protected-access
     except ValueError as e:
-        print(e)
+        LOGGER.warning("%s", e)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED) from None
 
 
@@ -459,7 +462,7 @@ class AppAPIAuthMiddleware:
                 # Nextcloud signs with the secret it accepts, and does so when it enables this ExApp
                 self._audit_paused_until = 0.0
             except AppAPIAuthError as e:
-                print(e)
+                LOGGER.warning("%s", e)
                 # Counted first and taken off once it is in the audit log, so that no error can lose it
                 self._suppressed[e.reason] = self._suppressed.get(e.reason, 0) + 1
                 audit = None
@@ -488,7 +491,7 @@ class AppAPIAuthMiddleware:
             if not pause:
                 self._suppressed[error.reason] -= count
         except Exception as e:  # noqa pylint: disable=broad-exception-caught
-            print(f"Failed to write to the audit log: {type(e).__name__} {e}")
+            LOGGER.warning("Failed to write to the audit log: %s %s", type(e).__name__, e)
             pause = getattr(e, "status_code", None) == status.HTTP_401_UNAUTHORIZED
         if pause:
             self._audit_paused_until = time.monotonic() + AUDIT_REJECTED_PAUSE_SECONDS
