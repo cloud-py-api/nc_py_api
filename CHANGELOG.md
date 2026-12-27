@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- Use Python's standard `logging` module instead of `print()` in `nc_py_api.ex_app.integration_fastapi`.
 - A failed AppAPI authentication raises `AppAPIAuthError`, and its message no longer contains the app secret. #475
 - `niquests` dependency upgraded to `>=3.19,<4`. #478
 - `starlette` dependency upgraded to `>=1.9`. #479

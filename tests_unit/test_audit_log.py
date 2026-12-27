@@ -1,6 +1,7 @@
 """Tests for writing to the admin audit log of Nextcloud, including failed AppAPI authentication of requests."""
 
 import asyncio
+import logging
 from base64 import b64encode
 from typing import Annotated
 from unittest import mock
@@ -128,9 +129,10 @@ async def test_async_audit_log_is_only_sent_from_nextcloud_36(major, sent):
         ({**_headers(), "AUTHORIZATION-APP-API": NOT_UTF8}, "invalid_secret", ""),
     ],
 )
-def test_failed_authentication_is_audited(client, capsys, headers, reason, user_id):
+def test_failed_authentication_is_audited(client, capsys, caplog, headers, reason, user_id):
     test_client, audit_log = client
-    response = test_client.get("/action", headers=headers)
+    with caplog.at_level(logging.WARNING, logger="nc_py_api.ex_app.integration_fastapi"):
+        response = test_client.get("/action", headers=headers)
     assert response.status_code == 401
     audit_log.assert_awaited_once_with(
         "test_app.app_api_auth.failed",
@@ -138,9 +140,10 @@ def test_failed_authentication_is_audited(client, capsys, headers, reason, user_
         {"reason": reason, "userId": user_id, "remoteAddress": "testclient", "path": "/action", "suppressed": 0},
     )
     assert "wrong_secret" not in str(audit_log.await_args)
-    printed = capsys.readouterr().out
-    assert "wrong_secret" not in printed
-    assert "right_secret" not in printed
+    assert capsys.readouterr().out == ""
+    assert len(caplog.records) == 1
+    assert "wrong_secret" not in caplog.text
+    assert "right_secret" not in caplog.text
 
 
 def test_failed_authentication_behind_harp_is_audited(client):
@@ -157,11 +160,16 @@ def test_successful_authentication_is_not_audited(client):
     audit_log.assert_not_awaited()
 
 
-def test_audit_log_failure_does_not_change_the_response(client):
+def test_audit_log_failure_does_not_change_the_response(client, caplog, capsys):
     test_client, audit_log = client
     audit_log.side_effect = RuntimeError("AppAPI too old")
-    response = test_client.get("/action", headers=_headers(secret="wrong_secret"))
+    with caplog.at_level(logging.WARNING, logger="nc_py_api.ex_app.integration_fastapi"):
+        response = test_client.get("/action", headers=_headers(secret="wrong_secret"))
     assert response.status_code == 401
+    assert capsys.readouterr().out == ""
+    assert any(
+        "Failed to write to the audit log: RuntimeError AppAPI too old" in r.getMessage() for r in caplog.records
+    )
 
 
 def test_heartbeat_is_not_audited(client):
@@ -370,14 +378,17 @@ def test_client_values_are_truncated(client):
 
 
 @pytest.mark.parametrize("auth", [BAD_PADDING, NOT_UTF8])
-def test_undecodable_header_is_rejected_without_the_middleware(auth):
+def test_undecodable_header_is_rejected_without_the_middleware(auth, caplog, capsys):
     app = FastAPI()
 
     @app.get("/action")
     async def action(_nc: Annotated[AsyncNextcloudApp, Depends(anc_app)]):
         return {"ok": True}
 
-    response = TestClient(app, raise_server_exceptions=False).get(
-        "/action", headers={**_headers(), "AUTHORIZATION-APP-API": auth}
-    )
+    with caplog.at_level(logging.WARNING, logger="nc_py_api.ex_app.integration_fastapi"):
+        response = TestClient(app, raise_server_exceptions=False).get(
+            "/action", headers={**_headers(), "AUTHORIZATION-APP-API": auth}
+        )
     assert response.status_code == 401
+    assert capsys.readouterr().out == ""
+    assert len(caplog.records) == 1
